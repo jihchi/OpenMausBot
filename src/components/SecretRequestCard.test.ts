@@ -1,7 +1,8 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Message } from "@/state/store";
+import { ApiError, type Message } from "@/state/store";
+import { AskCard } from "./AskCard";
 
 const dispatch = vi.fn();
 const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn() }));
@@ -258,6 +259,54 @@ describe("SecretRequestCard mailbox", () => {
     const html = view({ ...email, provided: true, resumed: true, address: "me@shop.example" });
     expect(html).toContain('data-ask-card="settled"');
     expect(html).not.toContain("<input");
+  });
+});
+
+describe("SecretRequestCard dismissal", () => {
+  const settled = vi.fn();
+  function render(id = "secret-card") {
+    fixture.counting = true;
+    fixture.index = 0;
+    try {
+      return SecretRequestCard({ botId: "bot-1", threadId: "thread-1", onSettled: settled, message: { ...secretCard({}), id } });
+    } finally {
+      fixture.counting = false;
+    }
+  }
+
+  async function dismiss() {
+    const card = render();
+    expect(isValidElement(card) && card.type).toBe(AskCard);
+    (card as ReactElement<{ onDismiss: () => void }>).props.onDismiss();
+    await Promise.resolve();
+  }
+
+  beforeEach(() => {
+    fixture.values = [];
+    fixture.api.mockReset();
+    settled.mockReset();
+  });
+
+  it("hides only this card locally when the server refuses shared dismissal on ownership grounds", async () => {
+    fixture.api.mockRejectedValueOnce(new ApiError("Only the owner", 403, { errorKey: "serverError.secret.conversationOwnerOnly" }));
+    await dismiss();
+    expect(render()).toBeNull();
+    expect(render("different-card")).not.toBeNull();
+    expect(settled).not.toHaveBeenCalled();
+    expect(fixture.api.mock.calls).toEqual([["/api/bots/bot-1/secret-cards/secret-card/dismiss", { method: "POST", body: JSON.stringify({ threadId: "thread-1" }) }]]);
+  });
+
+  it("keeps the card and shows other dismissal errors", async () => {
+    fixture.api.mockRejectedValueOnce(new ApiError("Try signing in again", 403));
+    await dismiss();
+    expect(renderToStaticMarkup(render())).toContain("Try signing in again");
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it("still marks a successful shared dismissal as settled", async () => {
+    fixture.api.mockResolvedValueOnce({ dismissed: true });
+    await dismiss();
+    expect(settled).toHaveBeenCalledOnce();
   });
 });
 
