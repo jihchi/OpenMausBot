@@ -8,7 +8,7 @@ import { safeHttpUrl } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { keySaved, keySaveFailure, savedKeyResult } from "@/lib/product-events";
-import { api, type Bot, type ConfigStatus, type Message } from "@/state/store";
+import { api, ApiError, type Bot, type ConfigStatus, type Message } from "@/state/store";
 import { ASK_FIELD, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
 import { EmailConnectForm, type EmailConnectRefusal } from "./EmailCard";
 import { EmailOutgoingRequestForm, EmailRequestSettled } from "./EmailRequestCard";
@@ -50,6 +50,7 @@ export function SecretRequestCard({
   const [saving, setSaving] = useState(false);
   const [savedLocally, setSavedLocally] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [hiddenRequest, setHiddenRequest] = useState<string | null>(null);
   const email = secret.delivery === "email";
   const endpoint = `/api/bots/${encodeURIComponent(botId)}/secret-cards/${encodeURIComponent(message.id)}`;
   const error = localError ?? secret.error;
@@ -88,6 +89,7 @@ export function SecretRequestCard({
         : t("chat.secret.waiting");
 
   if (declined && (secret.resumed || !error)) return null;
+  if (hiddenRequest === endpoint && !outcome && !superseded && !stopped) return null;
 
   const notifyProvided = async () => {
     await api(`${endpoint}/provided`, {
@@ -201,7 +203,13 @@ export function SecretRequestCard({
       });
       onSettled?.();
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error));
+      if (error instanceof ApiError && error.status === 403 && error.body?.errorKey === "serverError.secret.conversationOwnerOnly") {
+        setValue("");
+        setHiddenRequest(endpoint);
+        returnFocusToComposer();
+      } else {
+        setLocalError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }
