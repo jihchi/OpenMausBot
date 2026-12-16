@@ -58,6 +58,32 @@ function fixture(language?: string, linked?: (vaultStore: VaultStore) => SecretC
 
 describe("the card a bot asks for a key or secret with", () => {
   it.each([
+    { label: "Transit key", reason: "For the requested map.", delivery: "file" },
+    { credentialId: "xaiApiKey" },
+  ])("does not post a credential card the requesting person cannot answer: %j", async (body) => {
+    const { cards, lines, bot } = fixture();
+    const result = await cards.requestCredential(bot, "chief-work", body, { owner: "p:original", requester: "p:requester" });
+    expect(result).toMatchObject({ status: 403, body: { errorKey: "serverError.secret.requestInOwnConversation" } });
+    expect(lines).toEqual([]);
+  });
+
+  it("still posts a card when the requester is the recorded owner", async () => {
+    const { cards, lines, bot } = fixture();
+    const result = await cards.requestCredential(bot, "own-chat", { label: "Transit key", reason: "For the map.", delivery: "file" }, { owner: "p:requester", requester: "p:requester" });
+    expect(result.status).toBe(201);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("still returns a usable saved reference without posting a card", async () => {
+    const { cards, lines, bot, vaultStore } = fixture();
+    vaultStore.saveSecret({ name: "Transit key", value: "fake-transit-key", bots: [bot.id], source: "settings" });
+    const result = await cards.requestCredential(bot, "chief-work", { label: "Transit key", reason: "For the map.", delivery: "ref" }, { owner: "p:original", requester: "p:requester" });
+    expect(result.status).toBe(200);
+    expect(result.body.text).toMatch(/secret-ref:[0-9a-f]{32}/u);
+    expect(lines).toEqual([]);
+  });
+
+  it.each([
     ["greenferenceApiKey", "secretCard.greenference.description"],
     ["modelgoApiKey", "secretCard.modelgo.description"],
     ["geminiTtsKey", "secretCard.geminiTts.description"],
