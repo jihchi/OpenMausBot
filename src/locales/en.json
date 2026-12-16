@@ -11570,6 +11570,7 @@
   "serverError.secret.cloudOwnerOnly": "Only the owner of this Cloud can enter this secret.",
   "serverError.card.cloudOwnerOnly": "Only the owner of this Cloud can answer this card. Chats started by other people always ask the owner first, whatever the bot's access level.",
   "serverError.secret.conversationOwnerOnly": "Only the person this conversation belongs to can enter this secret.",
+  "serverError.secret.requestInOwnConversation": "The person who requested this work cannot answer a credential card here. Ask them to continue in their own one-on-one conversation with this bot. Never ask them to paste the secret into chat.",
   "serverError.secret.credentialSavingFromPhone": "this credential is currently being saved from a phone",
   "serverError.secret.credentialDismissed": "this credential request was dismissed",
   "serverError.secret.credentialSuperseded": "this credential request was superseded by a newer one",

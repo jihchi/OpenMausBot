@@ -47,6 +47,14 @@ import { phoneSecretEnvelopeSchema } from "../../shared/phone-secret-envelope.ts
 
 export { phoneSecretEnvelopeSchema };
 
+type CredentialCardAudience = { owner: string | null; requester: string | null };
+
+function cardCreationRefusal(audience: CredentialCardAudience | undefined) {
+  return audience?.owner && audience.requester && audience.owner !== audience.requester
+    ? { status: 403, body: userError("serverError.secret.requestInOwnConversation") }
+    : null;
+}
+
 export interface SecretCardsDeps {
   store: Pick<Store, "activePath" | "appendMessage" | "patchMessage" | "messagesFor" | "botByThread" | "groupByThread" | "onChange">;
   cfg: AppConfig;
@@ -528,11 +536,12 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** request_credential's card: the id is the whole authority, and a newer request supersedes the pending ones. */
-  async function requestCredential(from: BotRecord, fromThreadId: string, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function requestCredential(from: BotRecord, fromThreadId: string, body: Record<string, unknown>, audience?: CredentialCardAudience): Promise<{ status: number; body: Record<string, unknown> }> {
     const owner = connectorThread(from.id, fromThreadId);
     if (!owner) return { status: 403, body: { error: "source conversation does not belong to sender" } };
-    if (body.credentialId === undefined) return requestCustomSecret(from, fromThreadId, Boolean(owner.group), body);
-    if (body.credentialId === EMAIL_CREDENTIAL) return requestEmailCard(from, fromThreadId, Boolean(owner.group), body);
+    const cannotPost = cardCreationRefusal(audience);
+    if (body.credentialId === undefined) return requestCustomSecret(from, fromThreadId, Boolean(owner.group), body, cannotPost);
+    if (body.credentialId === EMAIL_CREDENTIAL) return requestEmailCard(from, fromThreadId, Boolean(owner.group), body, cannotPost);
     if (!isCredentialTargetId(body.credentialId)) {
       return { status: 400, body: { error: "unsupported credential id" } };
     }
@@ -542,6 +551,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       return { status: 200, body: { alreadyConfigured: true, label: target.label } };
     }
     if (deps.providerKeysRefused && isProviderCredentialTarget(credentialId)) return { status: 403, body: { error: HOSTED_PROVIDER_SETTINGS_ERROR } };
+    if (cannotPost) return cannotPost;
     // A later request supersedes pending cards; the fresh card is appended FIRST, so a failed save leaves the prior cards actionable.
     const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 240) : "";
     const language = deps.threadLanguage?.(fromThreadId);
@@ -576,7 +586,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
   }
 
   /** One card for a mailbox's address and password, as a custom card so a phone shows it as it does any secret. */
-  function requestEmailCard(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+  function requestEmailCard(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>, cannotPost: ReturnType<typeof cardCreationRefusal>): { status: number; body: Record<string, unknown> } {
     const refusal = deps.email ? deps.email.refusal() : "Email can't be connected here.";
     if (refusal || !deps.email) return { status: 403, body: { error: refusal } };
     const named = typeof body.address === "string" && /^[^\s@]+@[^\s@]+$/u.test(body.address.trim()) ? body.address.trim() : undefined;
@@ -585,6 +595,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
     if (named && deps.email.connected(named)) {
       const sending = deps.email.sendingProblem(named);
       if (!sending) return { status: 200, body: { alreadyConfigured: true, label: named, text: `${named} is already connected. Use the email tools.` } };
+      if (cannotPost) return cannotPost;
       const account = deps.email.account(named);
       const note = serverLine(language, "server.connect.emailOutgoingNote", { bot: from.name });
       const label = postEmailCard(from, threadId, room, {
@@ -597,6 +608,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
       });
       return { status: 201, body: { ...label, delivery: "email", outgoing: true } };
     }
+    if (cannotPost) return cannotPost;
     const address = named ?? deps.email.profileAddress();
     const note = serverLine(language, "server.connect.emailNote", { bot: from.name });
     const label = postEmailCard(from, threadId, room, {
@@ -628,7 +640,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
 
   /** A secret the Vault holds for the bot by this name, saved or from a linked password manager, is handed over at once,
    * with no card; otherwise a card asks for it, replacing the bot's pending card with the same name. */
-  async function requestCustomSecret(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function requestCustomSecret(from: BotRecord, threadId: string, room: boolean, body: Record<string, unknown>, cannotPost: ReturnType<typeof cardCreationRefusal>): Promise<{ status: number; body: Record<string, unknown> }> {
     const asked = customRequest(body);
     if ("error" in asked) return { status: 400, body: asked };
     const vm = asked.delivery === "file" ? deps.turnVm(threadId) : undefined;
@@ -653,6 +665,7 @@ export function createSecretCards(deps: SecretCardsDeps) {
         return { status: 500, body: userError("serverError.secret.notKeptSafely") };
       }
     }
+    if (cannotPost) return cannotPost;
     const path = store.activePath(threadId);
     const language = deps.threadLanguage?.(threadId);
     const savedAsRef = asked.delivery === "file" && !asked.replace && vaultStore.usableSecret(asked.label, from.id, "ref", reader) !== null;

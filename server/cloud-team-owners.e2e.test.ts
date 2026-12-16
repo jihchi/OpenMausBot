@@ -116,6 +116,27 @@ async function settle(bot: Bot) {
   await expect.poll(() => busy(bot.id), { timeout: 20_000 }).toBe(false);
 }
 
+it("does not post a credential card to a bot's shared chat when the requesting member cannot answer it", async () => {
+  const bot = await create(ada, { name: "Transit" });
+  hold();
+  rmSync(join(team.home, "dump.json"), { force: true });
+  try {
+    const sent = await team.as(bob, "POST", `/api/bots/${bot.id}/messages`, { threadId: bot.threadId, text: "Please check the transit feed." });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    await expect.poll(() => existsSync(join(team.home, "dump.json")), { timeout: 20_000 }).toBe(true);
+    const bearer = await team.capability(bot.id, bot.threadId);
+    const response = await fetch(`${team.base}/api/internal/request-credential`, {
+      method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify({ label: "Transit key", reason: "For the requested transit feed.", delivery: "file" }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ errorKey: "serverError.secret.requestInOwnConversation" });
+    expect((await messages(bob, bot.threadId)).some((row) => row.kind === "secret")).toBe(false);
+  } finally {
+    await settle(bot);
+  }
+}, hostTimeout(60_000));
+
 it("records who created each team bot, offers everyone who opened the team, and lets an Admin set a department's owner", async () => {
   fox = await create(ada, { name: "Fox", section: "Product A" });
   owl = await create(ada, { name: "Owl", section: "Product A" });
